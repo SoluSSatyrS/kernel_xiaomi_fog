@@ -37,7 +37,12 @@ jobs:
       - name: Setup BakaSU
         run: |
           cd kernel_src
-          curl -LSs "https://raw.githubusercontent.com/BakaSU/BakaSU/main/kernel/setup.sh" | bash -
+          SCRIPT_URL="https://raw.githubusercontent.com/BakaSU/BakaSU/main/kernel/setup.sh"
+          BODY="$(curl -fsSL "$SCRIPT_URL")" || {
+            echo "Failed to download BakaSU setup.sh (HTTP 404 or network error)"
+            exit 1
+          }
+          printf '%s\n' "$BODY" | bash -
 
       - name: Optional 4.19 SUSFS patch
         if: inputs.enable_susfs == 'true'
