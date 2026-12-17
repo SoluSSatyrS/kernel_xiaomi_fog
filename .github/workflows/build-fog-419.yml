@@ -85,13 +85,19 @@ jobs:
           wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig || true
 
-          # 7. Integrate Re:Kernel (4.19 patch from NonGKI_Kernel_Build_2nd)
-          REKERNEL_PATCH=$(find nongki_patches/Patches -iname "*rekernel*4.19*.patch" | head -n 1)
+          # 7. Integrate Re:Kernel (4.19 from nongki_patches/Patches/Rekernel)
+          ls -la nongki_patches/Patches/Rekernel/
+          REKERNEL_PATCH=$(find nongki_patches/Patches/Rekernel -iname "*4.19*.patch" | head -n 1)
+          REKERNEL_SH=$(find nongki_patches/Patches/Rekernel -iname "*.sh" | head -n 1)
           if [ -n "$REKERNEL_PATCH" ]; then
             echo "Applying Re:Kernel patch: $REKERNEL_PATCH"
             git apply --verbose "$REKERNEL_PATCH"
+          elif [ -n "$REKERNEL_SH" ]; then
+            echo "Running Re:Kernel script: $REKERNEL_SH"
+            bash "$REKERNEL_SH"
           else
-            echo "::warning::Re:Kernel 4.19 patch not found in nongki_patches/Patches; check ls output."
+            echo "::error::No 4.19 patch or script found in nongki_patches/Patches/Rekernel/"
+            exit 1
           fi
 
           # 8. Enable BakaSU + SUSFS 2.x + BBG + ReKernel Kconfig options
@@ -149,7 +155,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ZIP_NAME }}
-          path: |
-            output/${{ env.ZIP_NAME }}
-            output/Image.gz
+          path: output/${{ env.ZIP_NAME }}
           retention-days: 14
