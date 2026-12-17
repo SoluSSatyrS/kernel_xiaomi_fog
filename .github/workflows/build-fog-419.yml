@@ -7,6 +7,10 @@ on:
         description: "Target defconfig for fog"
         required: true
         default: "vendor/fog-perf_defconfig"
+      enable_susfs:
+        description: "Apply 4.19 SUSFS patch (true/false)"
+        required: true
+        default: "false"
 
 permissions:
   contents: write
@@ -25,10 +29,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            bc bison build-essential ccache curl flex \
+            bc bison build-essential ccache curl flex patch \
             git libelf-dev libffi-dev libgmp-dev libmpc-dev libmpfr-dev \
             libncurses5-dev libssl-dev libtool libxml2-dev lld llvm make \
             ninja-build python3 python3-pip unzip wget zip zstd gcc-aarch64-linux-gnu
+
+      - name: Setup BakaSU
+        run: |
+          cd kernel_src
+          SCRIPT_URL="https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh"
+          curl -fsSL "$SCRIPT_URL" | bash -
+
+          KBUILD_FILE="drivers/kernelsu/Kbuild"
+          if [ -f "$KBUILD_FILE" ]; then
+            echo "--- Inspecting $KBUILD_FILE around line 182 ---"
+            nl -ba "$KBUILD_FILE" | sed -n '170,195p'
+          fi
+
+      - name: Optional 4.19 SUSFS patch
+        if: inputs.enable_susfs == 'true'
+        run: |
+          cd kernel_src
+          echo "SUSFS enabled: provide your 4.19 SUSFS patch URL/repo so it can be applied cleanly here."
+          exit 1
 
       - name: Clone Azure Clang
         run: |
