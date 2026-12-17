@@ -1,20 +1,17 @@
-name: Build Redmi 10C (fog) Kernel
+name: Build Redmi 10C (fog) Kernel [BakaSU + SUSFS Latest]
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
 
 jobs:
   build:
-    name: Build Andromeda Kernel (fog)
+    name: Build Andromeda (BakaSU + SUSFS 2.x)
     runs-on: ubuntu-22.04
 
     env:
       TZ: Europe/Kyiv
       KERNNAME: Andromeda
-      KERNVER: Checkmate
+      KERNVER: Checkmate-BakaSU-SUSFS-BBG-ReKernel
       DEFCONFIG: vendor/fog-perf_defconfig
       KBUILD_BUILD_USER: rootd
       KBUILD_BUILD_HOST: cutiepatootie
@@ -29,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            bc cpio bison ca-certificates curl flex gcc git \
+            bc cpio bison ca-certificates curl flex gawk gcc git \
             libc6-dev libssl-dev openssl python-is-python3 \
             zip zstd make clang gcc-arm-linux-gnueabi \
             build-essential libarchive-tools gcc-aarch64-linux-gnu
@@ -37,6 +34,102 @@ jobs:
       - name: Clone Azure Clang
         run: |
           git clone --depth=1 -b main https://gitlab.com/Panchajanya1999/azure-clang clang-llvm
+
+      - name: Integrate Latest BakaSU & NonGKI SUSFS 2.x (4.19)
+        run: |
+          set -euo pipefail
+
+          # 1. Setup latest BakaSU
+          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
+
+          # 2. Clone JackA1ltman NonGKI_Kernel_Build_2nd (mainline)
+          git clone --depth=1 -b mainline https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd.git nongki_patches
+          ls -la nongki_patches/Patches/
+          ls -la nongki_patches/Patches/Patch/ || true
+
+          # 3. Copy SUSFS files if provided separately
+          if [ -d nongki_patches/Patches/susfs/fs ]; then
+            cp -r nongki_patches/Patches/susfs/fs/* fs/
+          fi
+          if [ -d nongki_patches/Patches/susfs/include/linux ]; then
+            cp -r nongki_patches/Patches/susfs/include/linux/* include/linux/
+          fi
+
+          # 4. Adapt known fog 4.19 contexts & apply susfs_patch_to_4.19.patch
+          PATCH_FILE="nongki_patches/Patches/Patch/susfs_patch_to_4.19.patch"
+          python3 - << 'PY'
+          import re
+          from pathlib import Path
+
+          p = Path("nongki_patches/Patches/Patch/susfs_patch_to_4.19.patch")
+          text = p.read_text()
+
+          old_may_create = " static inline int may_create(struct inode *dir, struct dentry *child)"
+          new_may_create = " static inline int may_create(struct vfsmount *mnt, struct inode *dir, struct dentry *child)"
+          if old_may_create in text:
+              text = text.replace(old_may_create, new_may_create, 1)
+
+          old_task_mmu = " #include <linux/pkeys.h>\n #include <linux/mm_inline.h>"
+          new_task_mmu = " #include <linux/pkeys.h>\n #include <linux/mm_inline.h>\n #include <linux/ctype.h>"
+          if old_task_mmu in text:
+              idx = text.index(old_task_mmu)
+              hunks = list(re.finditer(r"@@ -(\d+),(\d+) \+(\d+),(\d+) @@", text[:idx]))
+              if hunks:
+                  m = hunks[-1]
+                  new_hdr = f"@@ -{m.group(1)},{int(m.group(2))+1} +{m.group(3)},{int(m.group(4))+1} @@"
+                  text = (
+                      text[:m.start()]
+                      + new_hdr
+                      + text[m.end():idx]
+                      + new_task_mmu
+                      + text[idx + len(old_task_mmu):]
+                  )
+
+          p.write_text(text)
+          PY
+
+          if ! git apply --verbose "$PATCH_FILE"; then
+            echo "::error::susfs_patch_to_4.19.patch failed to apply cleanly."
+            exit 1
+          fi
+
+          # 5. Apply NonGKI SUSFS inline hooks script
+          if [ -f nongki_patches/Patches/susfs_inline_hook_patches.sh ]; then
+            bash nongki_patches/Patches/susfs_inline_hook_patches.sh
+          fi
+
+          # 6. Integrate Baseband-Guard (BBG)
+          wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
+          sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig || true
+
+          # 7. Integrate Re:Kernel (4.19 patch from NonGKI_Kernel_Build_2nd)
+          REKERNEL_PATCH=$(find nongki_patches/Patches -iname "*rekernel*4.19*.patch" | head -n 1)
+          if [ -n "$REKERNEL_PATCH" ]; then
+            echo "Applying Re:Kernel patch: $REKERNEL_PATCH"
+            git apply --verbose "$REKERNEL_PATCH"
+          else
+            echo "::warning::Re:Kernel 4.19 patch not found in nongki_patches/Patches; check ls output."
+          fi
+
+          # 8. Enable BakaSU + SUSFS 2.x + BBG + ReKernel Kconfig options
+          cat << 'EOF' >> arch/arm64/configs/${{ env.DEFCONFIG }}
+          CONFIG_KSU=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
+          CONFIG_BBG=y
+          CONFIG_REKERNEL=y
+          EOF
+
+          rm -rf nongki_patches
 
       - name: Configure & Build Kernel
         run: |
