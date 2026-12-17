@@ -59,7 +59,6 @@ jobs:
 
           # 3. Adapt patch context for fog 4.19 tree & apply SUSFS patch
           python3 - << 'PY'
-          import re
           from pathlib import Path
 
           p = Path("susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch")
@@ -70,21 +69,10 @@ jobs:
           assert old_may_create in text, "may_create context not found in patch"
           text = text.replace(old_may_create, new_may_create, 1)
 
-          task_mmu_pat = re.compile(
-              r"( #include <linux/uaccess\.h>\r?\n"
-              r" #include <linux/pkeys\.h>\r?\n"
-              r" #include <linux/mm_inline\.h>\r?\n"
-              r" ?\r?\n"
-              r" #include <asm/elf\.h>)"
-          )
-          def add_ctype(m):
-              return m.group(1).replace(
-                  " #include <linux/mm_inline.h>",
-                  " #include <linux/mm_inline.h>\n #include <linux/ctype.h>",
-                  1,
-              )
-          text, count = task_mmu_pat.subn(add_ctype, text, count=1)
-          assert count == 1, "task_mmu context not found in patch"
+          old_task_mmu = " #include <linux/pkeys.h>\n #include <linux/mm_inline.h>"
+          new_task_mmu = " #include <linux/pkeys.h>\n #include <linux/mm_inline.h>\n #include <linux/ctype.h>"
+          assert old_task_mmu in text, "task_mmu context not found in patch"
+          text = text.replace(old_task_mmu, new_task_mmu, 1)
 
           p.write_text(text)
           PY
