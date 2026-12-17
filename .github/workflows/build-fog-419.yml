@@ -45,49 +45,83 @@ jobs:
             sed -i '182s/^[[:space:]]*/# /' "$KBUILD_FILE"
           fi
 
-      - name: Optional 4.19 SUSFS patch
-        if: inputs.enable_susfs == 'true'
-        run: |
-          cd kernel_src
-          echo "SUSFS enabled: provide your 4.19 SUSFS patch URL/repo so it can be applied cleanly here."
-          exit 1
+          PKG_OBS="drivers/kernelsu/manager/pkg_observer.c"
+          if [ -f "$PKG_OBS" ]; then
+            python3 - <<'EOF'
+from pathlib import Path
 
-      - name: Clone Azure Clang
-        run: |
-          git clone --depth=1 -b main https://gitlab.com/Panchajanya1999/azure-clang clang-llvm
+p = Path("drivers/kernelsu/manager/pkg_observer.c")
+src = p.read_text(encoding="utf-8", errors="ignore")
 
-      - name: Compile kernel
-        env:
-          ARCH: arm64
-          SUBARCH: arm64
-          KBUILD_BUILD_USER: rootd
-          KBUILD_BUILD_HOST: cutiepatootie
-        run: |
-          cd kernel_src
-          CLANG_BIN="$(pwd)/../clang-llvm/bin/clang"
-          make -j$(nproc --all) O=out ARCH=arm64 \
-            CC="$CLANG_BIN" \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            LLVM_IAS=1 \
-            "${{ inputs.defconfig }}"
+# 1. Define TWA_RESUME for pre-5.11 kernels (such as 4.19) where notify bool is used
+if "TWA_RESUME" in src and "#ifndef TWA_RESUME" not in src:
+    compat_tw = """#ifndef TWA_RESUME
+#define TWA_RESUME true
+#endif
+"""
+    if "#include <linux/task_work.h>" in src:
+        src = src.replace("#include <linux/task_work.h>", "#include <linux/task_work.h>\n" + compat_tw, 1)
+    else:
+        src = compat_tw + src
 
-          make -j$(nproc --all) O=out ARCH=arm64 \
-            CC="$CLANG_BIN" \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            LLVM_IAS=1
+# 2. Adapt fsnotify_ops for kernels prior to handle_inode_event introduction (e.g. 4.19)
+if ".handle_inode_event" in src and "ksu_handle_event_419" not in src:
+    adapter = """
+#include <linux/version.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
+static int ksu_handle_event_419(struct fsnotify_group *group,
+                                  struct inode *inode,
+                                  u32 mask,
+                                  const void *data,
+                                  int data_type,
+                                  const unsigned char *file_name,
+                                  u32 cookie,
+                                  struct fsnotify_iter_info *iter_info)
+{
+    struct dentry *dentry = NULL;
+    struct inode *dir = NULL;
+    const struct qstr *name = NULL;
+    struct qstr qname;
 
-      - name: Package AnyKernel3 zip
-        run: |
-          git clone --depth=1 https://github.com/r0ddty/AnyKernel3-680 -b andro AnyKernel3
-          cp -R kernel_src/out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
-          BUILDDATE=$(date +%Y%m%d)
-          cd AnyKernel3
-          zip -r9 "../Andromeda-Checkmate-${BUILDDATE}.zip" . -x ".git*" -x "README.md" -x "*.zip"
+    if (data_type == FSNOTIFY_EVENT_DENTRY && data) {
+        dentry = (struct dentry *)data;
+        dir = d_inode(dentry->d_parent);
+        name = &dentry->d_name;
+    } else if (data_type == FSNOTIFY_EVENT_INODE && data) {
+        dir = (struct inode *)data;
+        if (file_name) {
+            qname.name = file_name;
+            qname.len = strlen(file_name);
+            name = &qname;
+        }
+    }
 
-      - name: Upload AnyKernel3 artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: fog-4.19-anykernel3
-          path: Andromeda-Checkmate-*.zip
+    return ksu_handle_inode_event(NULL, mask, inode, dir, name, cookie);
+}
+#endif
+"""
+    target_fn = "static int ksu_handle_inode_event("
+    idx = src.find(target_fn)
+    if idx != -1:
+        # Insert adapter right after the closing brace of ksu_handle_inode_event
+        brace_start = src.find("{", idx)
+        if brace_start != -1:
+            depth = 0
+            end_pos = -1
+            for i in range(brace_start, len(src)):
+                if src[i] == "{":
+                    depth += 1
+                elif src[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end_pos = i + 1
+                        break
+            if end_pos != -1:
+                src = src[:end_pos] + "\n" + adapter + src[end_pos:]
+
+    src = src.replace(
+        ".handle_inode_event = ksu_handle_inode_event,",
+        "#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)\n    .handle_event = ksu_handle_event_419,\n#else\n    .handle_inode_event = ksu_handle_inode_event,\n#endif"
+    )
+
+p.write_text(src, encoding="utf-8
