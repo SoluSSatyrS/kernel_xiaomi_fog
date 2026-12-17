@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
+            bc bison build-essential ccache curl flex \
             git libelf-dev libffi-dev libgmp-dev libmpc-dev libmpfr-dev \
             libncurses5-dev libssl-dev libtool libxml2-dev lld llvm make \
             ninja-build python3 python3-pip unzip wget zip zstd gcc-aarch64-linux-gnu
