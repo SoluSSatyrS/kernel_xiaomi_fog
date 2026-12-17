@@ -178,7 +178,7 @@ jobs:
           def hook_open(t):
               t = re.sub(
                   r"((?:long|int)\s+do_faccessat\(int dfd,\s*const char __user \*filename,\s*int mode\))",
-                  "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_faccessat(int *dfd, struct filename **filename, int *mode, int *__unused_flags);\n#endif\n\\1",
+                  "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_faccessat(int *dfd, struct filename **filename, int *mode, int *__unused_flags);\nextern int filename_lookup(int dfd, struct filename *name, unsigned flags, struct path *path, struct path *root);\n#endif\n\\1",
                   t,
                   count=1,
               )
@@ -211,6 +211,46 @@ jobs:
               )
               return t
           patch_file("fs/stat.c", hook_stat)
+
+          # 3c. Adapt BakaSU dispatch.c to susfs4ksu kernel-4.19 API
+          susfs_hdr = Path("include/linux/susfs.h").read_text() + "\n" + Path("include/linux/susfs_def.h").read_text()
+          single_ptr_funcs = set(
+              m.group(1)
+              for m in re.finditer(r"\b(susfs_[a-zA-Z0-9_]+)\s*\(([^)]*)\)", susfs_hdr)
+              if "**" not in m.group(2)
+          )
+          defined_cmds = set(re.findall(r"#define\s+(CMD_SUSFS_[A-Z0-9_]+)\b", susfs_hdr))
+
+          disp_path = Path("KernelSU/kernel/supercall/dispatch.c")
+          disp = disp_path.read_text()
+          for fn_name in single_ptr_funcs:
+              disp = re.sub(rf"\b({re.escape(fn_name)})\(\s*arg\s*\)", r"\1(*arg)", disp)
+
+          # Guard any case CMD_SUSFS_*: { ... } not defined in susfs4ksu 4.19 headers
+          lines = disp.splitlines(keepends=True)
+          out_lines = []
+          i = 0
+          while i < len(lines):
+              m = re.match(r"\s*case\s+(CMD_SUSFS_[A-Z0-9_]+)\s*:", lines[i])
+              if m and m.group(1) not in defined_cmds:
+                  cmd = m.group(1)
+                  out_lines.append(f"#ifdef {cmd}\n")
+                  depth = 0
+                  started = False
+                  while i < len(lines):
+                      out_lines.append(lines[i])
+                      depth += lines[i].count("{") - lines[i].count("}")
+                      if "{" in lines[i]:
+                          started = True
+                      i += 1
+                      if started and depth <= 0:
+                          break
+                  out_lines.append("#endif\n")
+                  continue
+              out_lines.append(lines[i])
+              i += 1
+          disp_path.write_text("".join(out_lines))
+          print("Adapted KernelSU/kernel/supercall/dispatch.c for susfs4ksu 4.19")
           PY
 
           # 4. Enable BakaSU + SUSFS Kconfig options
