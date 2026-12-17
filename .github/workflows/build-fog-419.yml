@@ -140,29 +140,9 @@ jobs:
 
           # 4. Re:Kernel (4.19)
           if [ "$OPT_REKERNEL" = "true" ]; then
-            ls -laR nongki_patches/Patches/Rekernel/
-            REKERNEL_PATCH=$(find nongki_patches/Patches/Rekernel -iname "*4.19*.patch" | head -n 1)
-            if [ -n "$REKERNEL_PATCH" ]; then
-              echo "Applying Re:Kernel patch: $REKERNEL_PATCH"
-              git apply --verbose "$REKERNEL_PATCH"
-            else
-              echo "::error::No 4.19 patch found in nongki_patches/Patches/Rekernel/"
-              exit 1
-            fi
-
-            if [ -d nongki_patches/Patches/Rekernel/rekernel ]; then
-              mkdir -p drivers/net/rekernel
-              cp -r nongki_patches/Patches/Rekernel/rekernel/* drivers/net/rekernel/
-            elif [ -f nongki_patches/Patches/Rekernel/Kconfig ]; then
-              mkdir -p drivers/net/rekernel
-              cp -r nongki_patches/Patches/Rekernel/*.c nongki_patches/Patches/Rekernel/*.h nongki_patches/Patches/Rekernel/Kconfig nongki_patches/Patches/Rekernel/Makefile drivers/net/rekernel/ 2>/dev/null || true
-            fi
-
-            if grep -q 'drivers/net/rekernel/Kconfig' drivers/net/Kconfig && [ ! -f drivers/net/rekernel/Kconfig ]; then
-              echo "::error::drivers/net/rekernel/Kconfig missing after Re:Kernel patch! Check ls -laR output above."
-              exit 1
-            fi
-
+            cp nongki_patches/Patches/Rekernel/rekernel_extra.patch .
+            bash nongki_patches/Patches/Rekernel/rekernel_patches.sh
+            rm -f rekernel_extra.patch
             echo "CONFIG_REKERNEL=y" >> "arch/arm64/configs/${DEFCONFIG}"
             TAGS="${TAGS}-ReKernel"
           fi
