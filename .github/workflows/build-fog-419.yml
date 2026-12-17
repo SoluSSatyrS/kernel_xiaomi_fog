@@ -142,6 +142,9 @@ jobs:
           if [ "$OPT_REKERNEL" = "true" ]; then
             cp nongki_patches/Patches/Rekernel/rekernel_extra.patch .
             bash nongki_patches/Patches/Rekernel/rekernel_patches.sh
+            if [ ! -f drivers/net/rekernel/Kconfig ]; then
+              git apply --verbose rekernel_extra.patch
+            fi
             rm -f rekernel_extra.patch
             echo "CONFIG_REKERNEL=y" >> "arch/arm64/configs/${DEFCONFIG}"
             TAGS="${TAGS}-ReKernel"
