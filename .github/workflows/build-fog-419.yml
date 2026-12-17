@@ -57,7 +57,38 @@ jobs:
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
 
-          # 3. Apply 4.19 SUSFS patch
+          # 3. Adapt patch context for fog 4.19 tree & apply SUSFS patch
+          python3 - << 'PY'
+          import re
+          from pathlib import Path
+
+          p = Path("susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch")
+          text = p.read_text()
+
+          old_may_create = " static inline int may_create(struct inode *dir, struct dentry *child)"
+          new_may_create = " static inline int may_create(struct vfsmount *mnt, struct inode *dir, struct dentry *child)"
+          assert old_may_create in text, "may_create context not found in patch"
+          text = text.replace(old_may_create, new_may_create, 1)
+
+          task_mmu_pat = re.compile(
+              r"( #include <linux/uaccess\.h>\r?\n"
+              r" #include <linux/pkeys\.h>\r?\n"
+              r" #include <linux/mm_inline\.h>\r?\n"
+              r" ?\r?\n"
+              r" #include <asm/elf\.h>)"
+          )
+          def add_ctype(m):
+              return m.group(1).replace(
+                  " #include <linux/mm_inline.h>",
+                  " #include <linux/mm_inline.h>\n #include <linux/ctype.h>",
+                  1,
+              )
+          text, count = task_mmu_pat.subn(add_ctype, text, count=1)
+          assert count == 1, "task_mmu context not found in patch"
+
+          p.write_text(text)
+          PY
+
           if ! git apply --verbose susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch; then
             echo "::error::50_add_susfs_in_kernel-4.19.patch failed to apply cleanly on this 4.19 tree. Manual backport/conflict resolution needed in fs/."
             exit 1
