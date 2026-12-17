@@ -37,23 +37,13 @@ jobs:
       - name: Setup BakaSU
         run: |
           cd kernel_src
-          SCRIPT_URL="https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh"
-          curl -fsSL "$SCRIPT_URL" | bash -
-
-          KBUILD_FILE="drivers/kernelsu/Kbuild"
-          if [ -f "$KBUILD_FILE" ]; then
-            echo "--- Matching non-GKI / error lines in $KBUILD_FILE ---"
-            grep -n -C 3 -E "Non-GKI|GKI 2\.0|\$\(error|TP hooks" "$KBUILD_FILE" || true
-            sed -i -E '/(Non-GKI|GKI 2\.0|\$\(error|TP hooks)/ s/^[[:space:]]*/# /' "$KBUILD_FILE"
-            echo "--- Updated lines in $KBUILD_FILE ---"
-            grep -n -C 2 -E "# .*(Non-GKI|GKI 2\.0|\$\(error|TP hooks)" "$KBUILD_FILE" || true
-          fi
+          curl -fsSL "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -
 
       - name: Optional 4.19 SUSFS patch
         if: inputs.enable_susfs == 'true'
         run: |
           cd kernel_src
-          echo "SUSFS enabled: provide your 4.19 SUSFS patch URL/repo so it can be applied cleanly here."
+          echo "Provide 4.19 SUSFS patch URL/repo to apply here."
           exit 1
 
       - name: Clone Azure Clang
@@ -75,10 +65,6 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             LLVM_IAS=1 \
             "${{ inputs.defconfig }}"
-
-          if grep -q "CONFIG_KSU=" out/.config 2>/dev/null; then
-            ./scripts/config --file out/.config -e CONFIG_KSU || true
-          fi
 
           make -j$(nproc --all) O=out ARCH=arm64 \
             CC="$CLANG_BIN" \
