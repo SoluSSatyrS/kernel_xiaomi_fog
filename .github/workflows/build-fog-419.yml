@@ -1,98 +1,126 @@
-name: Build FOG 4.19 Kernel
+name: Build Redmi 10C (fog) Kernel
 
 on:
   workflow_dispatch:
     inputs:
-      defconfig:
-        description: "Target defconfig for fog"
+      enable_bakasu_susfs:
+        description: "Integrate BakaSU + SUSFS (kernel-4.19)"
         required: true
-        default: "vendor/fog-perf_defconfig"
-      enable_susfs:
-        description: "Apply 4.19 SUSFS patch (true/false)"
-        required: true
-        default: "false"
-
-permissions:
-  contents: write
+        default: true
+        type: boolean
+  push:
+    branches:
+      - main
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: Build Andromeda Kernel (fog)
+    runs-on: ubuntu-22.04
+
+    env:
+      TZ: Europe/Kyiv
+      KERNNAME: Andromeda
+      KERNVER: Checkmate-BakaSU-SUSFS
+      DEFCONFIG: vendor/fog-perf_defconfig
+      KBUILD_BUILD_USER: rootd
+      KBUILD_BUILD_HOST: cutiepatootie
+
     steps:
-      - name: Checkout kernel source
+      - name: Checkout Kernel Source
         uses: actions/checkout@v4
         with:
-          path: kernel_src
-          submodules: recursive
+          fetch-depth: 1
 
-      - name: Install build dependencies
+      - name: Install Build Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            bc bison build-essential ccache curl flex patch \
-            git libelf-dev libffi-dev libgmp-dev libmpc-dev libmpfr-dev \
-            libncurses5-dev libssl-dev libtool libxml2-dev lld llvm make \
-            ninja-build python3 python3-pip unzip wget zip zstd gcc-aarch64-linux-gnu
-
-      - name: Setup BakaSU
-        run: |
-          cd kernel_src
-          curl -fsSL "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -
-
-          KBUILD_FILE="drivers/kernelsu/Kbuild"
-          if [ -f "$KBUILD_FILE" ]; then
-            sed -i '182s/^[[:space:]]*/# /' "$KBUILD_FILE"
-          fi
-
-          PKG_OBS="drivers/kernelsu/manager/pkg_observer.c"
-          if [ -f "$PKG_OBS" ]; then
-            sed -i '1i #include <linux/version.h>\n#ifndef TWA_RESUME\n#define TWA_RESUME true\n#endif' "$PKG_OBS"
-            sed -i 's/\.handle_inode_event\s*=\s*ksu_handle_inode_event/\.handle_event = NULL/' "$PKG_OBS"
-          fi
-
-      - name: Optional 4.19 SUSFS patch
-        if: inputs.enable_susfs == 'true'
-        run: |
-          cd kernel_src
-          echo "SUSFS enabled: provide your 4.19 SUSFS patch URL/repo so it can be applied cleanly here."
-          exit 1
+            bc cpio bison ca-certificates curl flex gcc git \
+            libc6-dev libssl-dev openssl python-is-python3 \
+            zip zstd make clang gcc-arm-linux-gnueabi \
+            build-essential libarchive-tools gcc-aarch64-linux-gnu
 
       - name: Clone Azure Clang
         run: |
           git clone --depth=1 -b main https://gitlab.com/Panchajanya1999/azure-clang clang-llvm
 
-      - name: Compile kernel
-        env:
-          ARCH: arm64
-          SUBARCH: arm64
-          KBUILD_BUILD_USER: rootd
-          KBUILD_BUILD_HOST: cutiepatootie
+      - name: Integrate BakaSU & SUSFS (4.19)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_bakasu_susfs }}
         run: |
-          cd kernel_src
-          CLANG_BIN="$(pwd)/../clang-llvm/bin/clang"
-          make -j$(nproc --all) O=out ARCH=arm64 \
-            CC="$CLANG_BIN" \
+          set -euo pipefail
+
+          # 1. Setup BakaSU
+          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
+
+          # 2. Fetch SUSFS for kernel-4.19
+          git clone --depth=1 -b kernel-4.19 https://gitlab.com/simonpunk/susfs4ksu.git susfs4ksu
+          cp -r susfs4ksu/kernel_patches/fs/* fs/
+          cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
+
+          # 3. Apply 4.19 SUSFS patch
+          if ! git apply --verbose susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch; then
+            echo "::error::50_add_susfs_in_kernel-4.19.patch failed to apply cleanly on this 4.19 tree. Manual backport/conflict resolution needed in fs/."
+            exit 1
+          fi
+
+          # 4. Enable BakaSU + SUSFS Kconfig options
+          cat << 'EOF' >> arch/arm64/configs/${{ env.DEFCONFIG }}
+          CONFIG_KSU=y
+          CONFIG_KSU_MANUAL_HOOK=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_SU=y
+          EOF
+
+          rm -rf susfs4ksu
+
+      - name: Configure & Build Kernel
+        run: |
+          make -j"$(nproc --all)" O=out ARCH=arm64 \
+            CC="$(pwd)/clang-llvm/bin/clang" \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             LLVM_IAS=1 \
-            "${{ inputs.defconfig }}"
+            "${{ env.DEFCONFIG }}"
 
-          make -j$(nproc --all) O=out ARCH=arm64 \
-            CC="$CLANG_BIN" \
+          make -j"$(nproc --all)" O=out ARCH=arm64 \
+            CC="$(pwd)/clang-llvm/bin/clang" \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             LLVM_IAS=1
 
-      - name: Package AnyKernel3 zip
+      - name: Package with AnyKernel3
         run: |
-          git clone --depth=1 https://github.com/r0ddty/AnyKernel3-680 -b andro AnyKernel3
-          cp -R kernel_src/out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
           BUILDDATE=$(date +%Y%m%d)
-          cd AnyKernel3
-          zip -r9 "../Andromeda-Checkmate-${BUILDDATE}.zip" . -x ".git*" -x "README.md" -x "*.zip"
+          ZIP_NAME="${{ env.KERNNAME }}-${{ env.KERNVER }}-${BUILDDATE}.zip"
 
-      - name: Upload AnyKernel3 artifact
+          git clone --depth=1 https://github.com/r0ddty/AnyKernel3-680 -b andro AnyKernel3
+          cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
+
+          mkdir -p output
+          (
+            cd AnyKernel3
+            zip -r9 "../output/${ZIP_NAME}" . -x ".git*" -x "README.md" -x "*.zip"
+          )
+          cp out/arch/arm64/boot/Image.gz output/Image.gz
+          echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fog-4.19-anykernel3
-          path: Andromeda-Checkmate-*.zip
+          name: ${{ env.ZIP_NAME }}
+          path: |
+            output/${{ env.ZIP_NAME }}
+            output/Image.gz
+          retention-days: 14
