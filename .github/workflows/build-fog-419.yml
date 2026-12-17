@@ -1,17 +1,38 @@
-name: Build Redmi 10C (fog) Kernel [BakaSU + SUSFS Latest]
+name: Build Redmi 10C (fog) Kernel [Custom]
 
 on:
   workflow_dispatch:
+    inputs:
+      enable_bakasu:
+        description: "Enable BakaSU (latest)"
+        required: true
+        default: true
+        type: boolean
+      enable_susfs:
+        description: "Enable SUSFS 2.x (requires BakaSU)"
+        required: true
+        default: true
+        type: boolean
+      enable_bbg:
+        description: "Enable Baseband-Guard (BBG)"
+        required: true
+        default: true
+        type: boolean
+      enable_rekernel:
+        description: "Enable Re:Kernel (4.19)"
+        required: true
+        default: true
+        type: boolean
 
 jobs:
   build:
-    name: Build Andromeda (BakaSU + SUSFS 2.x)
+    name: Build Andromeda (fog)
     runs-on: ubuntu-22.04
 
     env:
       TZ: Europe/Kyiv
       KERNNAME: Andromeda
-      KERNVER: Checkmate-BakaSU-SUSFS-BBG-ReKernel
+      KERNVER: Checkmate
       DEFCONFIG: vendor/fog-perf_defconfig
       KBUILD_BUILD_USER: rootd
       KBUILD_BUILD_HOST: cutiepatootie
@@ -35,29 +56,40 @@ jobs:
         run: |
           git clone --depth=1 -b main https://gitlab.com/Panchajanya1999/azure-clang clang-llvm
 
-      - name: Integrate Latest BakaSU & NonGKI SUSFS 2.x (4.19)
+      - name: Integrate Selected Features
+        env:
+          OPT_BAKASU: ${{ inputs.enable_bakasu }}
+          OPT_SUSFS: ${{ inputs.enable_susfs }}
+          OPT_BBG: ${{ inputs.enable_bbg }}
+          OPT_REKERNEL: ${{ inputs.enable_rekernel }}
         run: |
           set -euo pipefail
 
-          # 1. Setup latest BakaSU
-          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
+          TAGS=""
 
-          # 2. Clone JackA1ltman NonGKI_Kernel_Build_2nd (mainline)
-          git clone --depth=1 -b mainline https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd.git nongki_patches
-          ls -la nongki_patches/Patches/
-          ls -la nongki_patches/Patches/Patch/ || true
-
-          # 3. Copy SUSFS files if provided separately
-          if [ -d nongki_patches/Patches/susfs/fs ]; then
-            cp -r nongki_patches/Patches/susfs/fs/* fs/
-          fi
-          if [ -d nongki_patches/Patches/susfs/include/linux ]; then
-            cp -r nongki_patches/Patches/susfs/include/linux/* include/linux/
+          # 1. BakaSU
+          if [ "$OPT_BAKASU" = "true" ]; then
+            curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
+            echo "CONFIG_KSU=y" >> "arch/arm64/configs/${DEFCONFIG}"
+            TAGS="${TAGS}-BakaSU"
           fi
 
-          # 4. Adapt known fog 4.19 contexts & apply susfs_patch_to_4.19.patch
-          PATCH_FILE="nongki_patches/Patches/Patch/susfs_patch_to_4.19.patch"
-          python3 - << 'PY'
+          # Clone NonGKI_Kernel_Build_2nd only if SUSFS or Re:Kernel is needed
+          if { [ "$OPT_BAKASU" = "true" ] && [ "$OPT_SUSFS" = "true" ]; } || [ "$OPT_REKERNEL" = "true" ]; then
+            git clone --depth=1 -b mainline https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd.git nongki_patches
+          fi
+
+          # 2. SUSFS 2.x (requires BakaSU)
+          if [ "$OPT_BAKASU" = "true" ] && [ "$OPT_SUSFS" = "true" ]; then
+            if [ -d nongki_patches/Patches/susfs/fs ]; then
+              cp -r nongki_patches/Patches/susfs/fs/* fs/
+            fi
+            if [ -d nongki_patches/Patches/susfs/include/linux ]; then
+              cp -r nongki_patches/Patches/susfs/include/linux/* include/linux/
+            fi
+
+            PATCH_FILE="nongki_patches/Patches/Patch/susfs_patch_to_4.19.patch"
+            python3 - << 'PY'
           from pathlib import Path
 
           p = Path("nongki_patches/Patches/Patch/susfs_patch_to_4.19.patch")
@@ -71,38 +103,16 @@ jobs:
           p.write_text(text)
           PY
 
-          if ! git apply --verbose "$PATCH_FILE"; then
-            echo "::error::susfs_patch_to_4.19.patch failed to apply cleanly."
-            exit 1
-          fi
+            if ! git apply --verbose "$PATCH_FILE"; then
+              echo "::error::susfs_patch_to_4.19.patch failed to apply cleanly."
+              exit 1
+            fi
 
-          # 5. Apply NonGKI SUSFS inline hooks script
-          if [ -f nongki_patches/Patches/susfs_inline_hook_patches.sh ]; then
-            bash nongki_patches/Patches/susfs_inline_hook_patches.sh
-          fi
+            if [ -f nongki_patches/Patches/susfs_inline_hook_patches.sh ]; then
+              bash nongki_patches/Patches/susfs_inline_hook_patches.sh
+            fi
 
-          # 6. Integrate Baseband-Guard (BBG)
-          wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
-          sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig || true
-
-          # 7. Integrate Re:Kernel (4.19 from nongki_patches/Patches/Rekernel)
-          ls -la nongki_patches/Patches/Rekernel/
-          REKERNEL_PATCH=$(find nongki_patches/Patches/Rekernel -iname "*4.19*.patch" | head -n 1)
-          REKERNEL_SH=$(find nongki_patches/Patches/Rekernel -iname "*.sh" | head -n 1)
-          if [ -n "$REKERNEL_PATCH" ]; then
-            echo "Applying Re:Kernel patch: $REKERNEL_PATCH"
-            git apply --verbose "$REKERNEL_PATCH"
-          elif [ -n "$REKERNEL_SH" ]; then
-            echo "Running Re:Kernel script: $REKERNEL_SH"
-            bash "$REKERNEL_SH"
-          else
-            echo "::error::No 4.19 patch or script found in nongki_patches/Patches/Rekernel/"
-            exit 1
-          fi
-
-          # 8. Enable BakaSU + SUSFS 2.x + BBG + ReKernel Kconfig options
-          cat << 'EOF' >> arch/arm64/configs/${{ env.DEFCONFIG }}
-          CONFIG_KSU=y
+            cat << 'EOF' >> "arch/arm64/configs/${DEFCONFIG}"
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
           CONFIG_KSU_SUSFS_SUS_MOUNT=y
@@ -114,11 +124,44 @@ jobs:
           CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_SUS_MAP=y
-          CONFIG_BBG=y
-          CONFIG_REKERNEL=y
           EOF
+            TAGS="${TAGS}-SUSFS"
+          elif [ "$OPT_SUSFS" = "true" ] && [ "$OPT_BAKASU" != "true" ]; then
+            echo "::warning::SUSFS skipped because BakaSU is disabled."
+          fi
+
+          # 3. Baseband-Guard (BBG)
+          if [ "$OPT_BBG" = "true" ]; then
+            wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
+            sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig || true
+            echo "CONFIG_BBG=y" >> "arch/arm64/configs/${DEFCONFIG}"
+            TAGS="${TAGS}-BBG"
+          fi
+
+          # 4. Re:Kernel (4.19)
+          if [ "$OPT_REKERNEL" = "true" ]; then
+            ls -la nongki_patches/Patches/Rekernel/
+            REKERNEL_PATCH=$(find nongki_patches/Patches/Rekernel -iname "*4.19*.patch" | head -n 1)
+            REKERNEL_SH=$(find nongki_patches/Patches/Rekernel -iname "*.sh" | head -n 1)
+            if [ -n "$REKERNEL_PATCH" ]; then
+              echo "Applying Re:Kernel patch: $REKERNEL_PATCH"
+              git apply --verbose "$REKERNEL_PATCH"
+            elif [ -n "$REKERNEL_SH" ]; then
+              echo "Running Re:Kernel script: $REKERNEL_SH"
+              bash "$REKERNEL_SH"
+            else
+              echo "::error::No 4.19 patch or script found in nongki_patches/Patches/Rekernel/"
+              exit 1
+            fi
+            echo "CONFIG_REKERNEL=y" >> "arch/arm64/configs/${DEFCONFIG}"
+            TAGS="${TAGS}-ReKernel"
+          fi
 
           rm -rf nongki_patches
+          if [ -z "$TAGS" ]; then
+            TAGS="-Stock"
+          fi
+          echo "FEATURE_TAGS=${TAGS}" >> "$GITHUB_ENV"
 
       - name: Configure & Build Kernel
         run: |
@@ -138,7 +181,7 @@ jobs:
       - name: Package with AnyKernel3
         run: |
           BUILDDATE=$(date +%Y%m%d)
-          ZIP_NAME="${{ env.KERNNAME }}-${{ env.KERNVER }}-${BUILDDATE}.zip"
+          ZIP_NAME="${{ env.KERNNAME }}-${{ env.KERNVER }}${{ env.FEATURE_TAGS }}-${BUILDDATE}.zip"
 
           git clone --depth=1 https://github.com/r0ddty/AnyKernel3-680 -b andro AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
@@ -148,7 +191,6 @@ jobs:
             cd AnyKernel3
             zip -r9 "../output/${ZIP_NAME}" . -x ".git*" -x "README.md" -x "*.zip"
           )
-          cp out/arch/arm64/boot/Image.gz output/Image.gz
           echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload Kernel Artifact
