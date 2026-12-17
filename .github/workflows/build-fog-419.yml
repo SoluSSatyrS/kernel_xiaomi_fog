@@ -58,7 +58,6 @@ jobs:
           # 4. Adapt known fog 4.19 contexts & apply susfs_patch_to_4.19.patch
           PATCH_FILE="nongki_patches/Patches/Patch/susfs_patch_to_4.19.patch"
           python3 - << 'PY'
-          import re
           from pathlib import Path
 
           p = Path("nongki_patches/Patches/Patch/susfs_patch_to_4.19.patch")
@@ -68,22 +67,6 @@ jobs:
           new_may_create = " static inline int may_create(struct vfsmount *mnt, struct inode *dir, struct dentry *child)"
           if old_may_create in text:
               text = text.replace(old_may_create, new_may_create, 1)
-
-          old_task_mmu = " #include <linux/pkeys.h>\n #include <linux/mm_inline.h>"
-          new_task_mmu = " #include <linux/pkeys.h>\n #include <linux/mm_inline.h>\n #include <linux/ctype.h>"
-          if old_task_mmu in text:
-              idx = text.index(old_task_mmu)
-              hunks = list(re.finditer(r"@@ -(\d+),(\d+) \+(\d+),(\d+) @@", text[:idx]))
-              if hunks:
-                  m = hunks[-1]
-                  new_hdr = f"@@ -{m.group(1)},{int(m.group(2))+1} +{m.group(3)},{int(m.group(4))+1} @@"
-                  text = (
-                      text[:m.start()]
-                      + new_hdr
-                      + text[m.end():idx]
-                      + new_task_mmu
-                      + text[idx + len(old_task_mmu):]
-                  )
 
           p.write_text(text)
           PY
