@@ -131,6 +131,16 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             LLVM_IAS=1
 
+      - name: Debug Hook Check on Failure
+        if: failure()
+        run: |
+          if [ -f KernelSU/kernel/tools/inline_hook_check.mk ]; then
+            echo "=== inline_hook_check.mk ==="
+            cat KernelSU/kernel/tools/inline_hook_check.mk
+          fi
+          echo "=== ksu_ symbols in kernel/sys.c ==="
+          grep -n "ksu_" kernel/sys.c || true
+
       - name: Package with AnyKernel3
         run: |
           BUILDDATE=$(date +%Y%m%d)
