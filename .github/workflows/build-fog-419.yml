@@ -59,6 +59,7 @@ jobs:
 
           # 3. Adapt patch context for fog 4.19 tree & apply SUSFS patch
           python3 - << 'PY'
+          import re
           from pathlib import Path
 
           p = Path("susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.19.patch")
@@ -72,7 +73,18 @@ jobs:
           old_task_mmu = " #include <linux/pkeys.h>\n #include <linux/mm_inline.h>"
           new_task_mmu = " #include <linux/pkeys.h>\n #include <linux/mm_inline.h>\n #include <linux/ctype.h>"
           assert old_task_mmu in text, "task_mmu context not found in patch"
-          text = text.replace(old_task_mmu, new_task_mmu, 1)
+          idx = text.index(old_task_mmu)
+          hunks = list(re.finditer(r"@@ -(\d+),(\d+) \+(\d+),(\d+) @@", text[:idx]))
+          assert hunks, "task_mmu hunk header not found"
+          m = hunks[-1]
+          new_hdr = f"@@ -{m.group(1)},{int(m.group(2))+1} +{m.group(3)},{int(m.group(4))+1} @@"
+          text = (
+              text[:m.start()]
+              + new_hdr
+              + text[m.end():idx]
+              + new_task_mmu
+              + text[idx + len(old_task_mmu):]
+          )
 
           p.write_text(text)
           PY
