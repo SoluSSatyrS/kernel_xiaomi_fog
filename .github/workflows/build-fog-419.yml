@@ -110,7 +110,7 @@ jobs:
           # 1. kernel/sys.c: ksu_handle_setresuid
           def hook_sys(t):
               t = re.sub(
-                  r"(int __sys_setresuid\(uid_t ruid, uid_t euid, uid_t suid\)\s*\{[\s\S]*?\n\s*\n)",
+                  r"((?:(?:static\s+)?(?:long|int)\s+__sys_setresuid\(uid_t ruid,\s*uid_t euid,\s*uid_t suid\)|SYSCALL_DEFINE3\(setresuid,\s*uid_t,\s*ruid,\s*uid_t,\s*euid,\s*uid_t,\s*suid\))\s*\{[\s\S]*?\n\s*\n)",
                   "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n#endif\n\\1#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_setresuid(ruid, euid, suid);\n#endif\n",
                   t,
                   count=1,
@@ -137,10 +137,11 @@ jobs:
                   t,
                   count=1,
               )
-              t = t.replace(
-                  "\tif (IS_ERR(filename))\n\t\treturn PTR_ERR(filename);",
-                  "\tif (IS_ERR(filename))\n\t\treturn PTR_ERR(filename);\n#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n#endif",
-                  1,
+              t = re.sub(
+                  r"(if\s*\(IS_ERR\(filename\)\)\s*\n\s*return\s+PTR_ERR\(filename\);)",
+                  "\\1\n#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n#endif",
+                  t,
+                  count=1,
               )
               return t
           patch_file("fs/exec.c", hook_exec)
@@ -148,7 +149,7 @@ jobs:
           # 4. fs/read_write.c: ksu_handle_sys_read
           def hook_rw(t):
               t = re.sub(
-                  r"(ssize_t ksys_read\(unsigned int fd, char __user \*buf, size_t count\)\s*\{[\s\S]*?\n\s*\n)",
+                  r"((?:ssize_t ksys_read\(unsigned int fd,\s*char __user \*buf,\s*size_t count\)|SYSCALL_DEFINE3\(read,\s*unsigned int,\s*fd,\s*char __user \*,\s*buf,\s*size_t,\s*count\))\s*\{[\s\S]*?\n\s*\n)",
                   "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr);\n#endif\n\\1#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_sys_read(fd, &buf, &count);\n#endif\n",
                   t,
                   count=1,
@@ -164,10 +165,11 @@ jobs:
                   t,
                   count=1,
               )
-              t = t.replace(
-                  "\tint disposition = input_get_disposition(dev, type, code, &value);",
+              t = re.sub(
+                  r"(\tint disposition\s*=\s*input_get_disposition\(dev,\s*type,\s*code,\s*&value\);)",
                   "\tint disposition;\n#ifdef CONFIG_KSU_SUSFS\n\tksu_handle_input_handle_event(&type, &code, &value);\n#endif\n\tdisposition = input_get_disposition(dev, type, code, &value);",
-                  1,
+                  t,
+                  count=1,
               )
               return t
           patch_file("drivers/input/input.c", hook_input)
@@ -175,7 +177,7 @@ jobs:
           # 6. fs/open.c: ksu_handle_faccessat
           def hook_open(t):
               t = re.sub(
-                  r"(long do_faccessat\(int dfd, const char __user \*filename, int mode\))",
+                  r"((?:long|int)\s+do_faccessat\(int dfd,\s*const char __user \*filename,\s*int mode\))",
                   "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_faccessat(int *dfd, struct filename **filename, int *mode, int *__unused_flags);\n#endif\n\\1",
                   t,
                   count=1,
@@ -191,7 +193,7 @@ jobs:
           # 7. fs/stat.c: ksu_handle_stat & ksu_handle_vfs_fstat
           def hook_stat(t):
               t = re.sub(
-                  r"(int vfs_statx\(int dfd, const char __user \*filename, int flags,\s*struct kstat \*stat, u32 request_mask\))",
+                  r"(int vfs_statx\(int dfd,\s*const char __user \*filename,\s*int flags,\s*struct kstat \*stat,\s*u32 request_mask\))",
                   "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);\nextern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);\n#endif\n\\1",
                   t,
                   count=1,
@@ -201,10 +203,11 @@ jobs:
                   "#ifdef CONFIG_KSU_SUSFS\n\t{\n\t\tstruct filename *ksu_name = getname_flags(filename, lookup_flags, NULL);\n\t\tif (!IS_ERR(ksu_name)) {\n\t\t\tksu_handle_stat(&dfd, &ksu_name, &flags);\n\t\t\terror = filename_lookup(dfd, ksu_name, lookup_flags, &path, NULL);\n\t\t\tputname(ksu_name);\n\t\t} else {\n\t\t\terror = PTR_ERR(ksu_name);\n\t\t}\n\t}\n#else\n\terror = user_path_at(dfd, filename, lookup_flags, &path);\n#endif",
                   1,
               )
-              t = t.replace(
-                  "\t\terror = vfs_getattr(&f.path, stat, STATX_BASIC_STATS,\n\t\t\t\t    AT_STATX_SYNC_AS_STAT);",
-                  "\t\terror = vfs_getattr(&f.path, stat, STATX_BASIC_STATS,\n\t\t\t\t    AT_STATX_SYNC_AS_STAT);\n#ifdef CONFIG_KSU_SUSFS\n\t\tif (!error)\n\t\t\tksu_handle_vfs_fstat(fd, &stat->size);\n#endif",
-                  1,
+              t = re.sub(
+                  r"(error\s*=\s*vfs_getattr\(&f\.path,\s*stat,\s*STATX_BASIC_STATS,\s*AT_STATX_SYNC_AS_STAT\);)",
+                  "\\1\n#ifdef CONFIG_KSU_SUSFS\n\t\tif (!error)\n\t\t\tksu_handle_vfs_fstat(fd, &stat->size);\n#endif",
+                  t,
+                  count=1,
               )
               return t
           patch_file("fs/stat.c", hook_stat)
