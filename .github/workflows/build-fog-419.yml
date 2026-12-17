@@ -194,7 +194,7 @@ jobs:
           def hook_stat(t):
               t = re.sub(
                   r"(int vfs_statx\(int dfd,\s*const char __user \*filename,\s*int flags,\s*struct kstat \*stat,\s*u32 request_mask\))",
-                  "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);\nextern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);\n#endif\n\\1",
+                  "#ifdef CONFIG_KSU_SUSFS\nextern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);\nextern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);\nextern int filename_lookup(int dfd, struct filename *name, unsigned flags, struct path *path, struct path *root);\n#endif\n\\1",
                   t,
                   count=1,
               )
@@ -251,6 +251,13 @@ jobs:
               i += 1
           disp_path.write_text("".join(out_lines))
           print("Adapted KernelSU/kernel/supercall/dispatch.c for susfs4ksu 4.19")
+
+          # Define SUSFS_MAGIC if missing in 4.19 susfs headers
+          sc_path = Path("KernelSU/kernel/supercall/supercall.c")
+          sc_text = sc_path.read_text()
+          if "SUSFS_MAGIC" not in susfs_hdr and "SUSFS_MAGIC" in sc_text:
+              sc_path.write_text("#ifndef SUSFS_MAGIC\n#define SUSFS_MAGIC 0xFAFA0000\n#endif\n" + sc_text)
+              print("Added SUSFS_MAGIC fallback to supercall.c")
           PY
 
           # 4. Enable BakaSU + SUSFS Kconfig options
