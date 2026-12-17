@@ -97,7 +97,6 @@ jobs:
           # 4. Enable BakaSU + SUSFS Kconfig options
           cat << 'EOF' >> arch/arm64/configs/${{ env.DEFCONFIG }}
           CONFIG_KSU=y
-          CONFIG_KSU_MANUAL_HOOK=y
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
           CONFIG_KSU_SUSFS_SUS_MOUNT=y
@@ -134,12 +133,10 @@ jobs:
       - name: Debug Hook Check on Failure
         if: failure()
         run: |
-          if [ -f KernelSU/kernel/tools/inline_hook_check.mk ]; then
-            echo "=== inline_hook_check.mk ==="
-            cat KernelSU/kernel/tools/inline_hook_check.mk
-          fi
-          echo "=== ksu_ symbols in kernel/sys.c ==="
-          grep -n "ksu_" kernel/sys.c || true
+          echo "=== KernelSU patch/hook files ==="
+          find KernelSU -maxdepth 3 \( -name "*.patch" -o -name "*.md" -o -name "*hook*" \) || true
+          echo "=== Exact hook signatures in KernelSU/kernel ==="
+          grep -rnE -A 3 "(int|void) ksu_handle_(setresuid|execveat|faccessat|sys_read|stat|vfs_fstat|sys_reboot|input_handle_event)" KernelSU/kernel/ || true
 
       - name: Package with AnyKernel3
         run: |
