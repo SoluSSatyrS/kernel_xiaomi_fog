@@ -39,11 +39,17 @@ jobs:
           cd kernel_src
           curl -fsSL "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -
 
+          KBUILD_FILE="drivers/kernelsu/Kbuild"
+          if [ -f "$KBUILD_FILE" ]; then
+            echo "=== Kbuild lines 120 to 195 ==="
+            nl -ba "$KBUILD_FILE" | sed -n '120,195p'
+          fi
+
       - name: Optional 4.19 SUSFS patch
         if: inputs.enable_susfs == 'true'
         run: |
           cd kernel_src
-          echo "Provide 4.19 SUSFS patch URL/repo to apply here."
+          echo "SUSFS enabled: provide your 4.19 SUSFS patch URL/repo so it can be applied cleanly here."
           exit 1
 
       - name: Clone Azure Clang
