@@ -23,6 +23,11 @@ on:
         required: true
         default: true
         type: boolean
+      enable_nomount:
+        description: "Enable NoMount (CONFIG_NOMOUNT=y)"
+        required: true
+        default: true
+        type: boolean
 
 jobs:
   build:
@@ -62,6 +67,7 @@ jobs:
           OPT_SUSFS: ${{ inputs.enable_susfs }}
           OPT_BBG: ${{ inputs.enable_bbg }}
           OPT_REKERNEL: ${{ inputs.enable_rekernel }}
+          OPT_NOMOUNT: ${{ inputs.enable_nomount }}
         run: |
           set -euo pipefail
 
@@ -148,6 +154,14 @@ jobs:
             rm -f rekernel_extra.patch
             echo "CONFIG_REKERNEL=y" >> "arch/arm64/configs/${DEFCONFIG}"
             TAGS="${TAGS}-ReKernel"
+          fi
+
+          # 5. NoMount (CONFIG_NOMOUNT=y)
+          if [ "$OPT_NOMOUNT" = "true" ]; then
+            curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/dev/kernel/setup.sh" | bash -s dev
+            echo "CONFIG_KEYS=y" >> "arch/arm64/configs/${DEFCONFIG}"
+            echo "CONFIG_NOMOUNT=y" >> "arch/arm64/configs/${DEFCONFIG}"
+            TAGS="${TAGS}-NoMount"
           fi
 
           rm -rf nongki_patches
